@@ -39,20 +39,22 @@ let currentKeyboardInfo: KeyboardInfo | null = null
 const loadKeyboardInfo = (): KeyboardInfo => {
   if (nativeKeymap) {
     try {
-      currentKeyboardInfo = {
+      const info: KeyboardInfo = {
         layout: nativeKeymap.getCurrentKeyboardLayout(),
         keymap: nativeKeymap.getKeyMap()
       }
-      return currentKeyboardInfo
+      currentKeyboardInfo = info
+      return info
     } catch {
       // Fall through to fallback
     }
   }
-  currentKeyboardInfo = {
-    layout: { id: 'default', name: 'Default' },
+  const fallback: KeyboardInfo = {
+    layout: { id: 'default', name: 'Default', text: 'Default' },
     keymap: {}
   }
-  return currentKeyboardInfo
+  currentKeyboardInfo = fallback
+  return fallback
 }
 
 export const getKeyboardInfo = (): KeyboardInfo => {
