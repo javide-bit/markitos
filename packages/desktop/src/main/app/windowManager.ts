@@ -76,10 +76,7 @@ interface AppMenuLike {
 }
 
 interface EditorBufferStoreLike {
-  handleClose(
-    restoreBufferId: string | undefined,
-    windows: { id: number; win: BaseWindow }[]
-  ): void
+  discard(restoreBufferId: string | undefined): void
 }
 
 class WindowManager extends TypedEmitter<WindowManagerEvents> {
@@ -329,6 +326,13 @@ class WindowManager extends TypedEmitter<WindowManagerEvents> {
     const { id: windowId } = browserWindow
     const { _appMenu, _windows } = this
 
+    // The user closed this window on purpose and every unsaved document was
+    // already resolved (saved or discarded), so its crash-recovery buffer must
+    // not be restored on the next start.
+    this.editorBufferStore.discard(
+      (browserWindow as unknown as { restoreBufferId?: string }).restoreBufferId
+    )
+
     // Free watchers used by this window
     this._watcher.unwatchByWindowId(windowId)
 
@@ -380,11 +384,6 @@ class WindowManager extends TypedEmitter<WindowManagerEvents> {
     // Force close a BrowserWindow
     ipcMain.on('mt::close-window', (e) => {
       const win = BrowserWindow.fromWebContents(e.sender)
-      // Before closing, update the buffer store if needed
-      this.editorBufferStore.handleClose(
-        (win as unknown as { restoreBufferId?: string })?.restoreBufferId,
-        this.getWindowsByType('editor')
-      )
       this.forceClose(win)
     })
 

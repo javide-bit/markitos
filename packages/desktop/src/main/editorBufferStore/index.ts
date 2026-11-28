@@ -3,7 +3,6 @@ import path from 'path'
 import writeFileAtomic from 'write-file-atomic'
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { TypedEmitter } from '@shared/types/typedEmitter'
-import type BaseWindow from '../windows/base'
 
 interface EditorBufferStorePaths {
   editorBufferStorePath: string
@@ -19,10 +18,10 @@ interface BufferStoreContent {
   [key: string]: unknown
 }
 
-interface EditorWindow {
-  id: number
-  win: BaseWindow
-}
+// Marker written once the legacy (never-cleaned) buffer stores were moved
+// aside. Bump the version to force another one-time migration.
+const BUFFER_STORE_MARKER = '.layout-version'
+const BUFFER_STORE_LAYOUT_VERSION = 2
 
 // No instance-level events emitted; kept as TypedEmitter for parity with the
 // other main classes.
@@ -33,6 +32,7 @@ class EditorBufferStore extends TypedEmitter<EditorBufferStoreEvents> {
   bufferStores: Record<string, BufferStoreEntry> | null
   serviceName: string
   encryptKeys: string[]
+  discardedIds: Set<string>
 
   constructor(paths: EditorBufferStorePaths) {
     super()
@@ -45,6 +45,7 @@ class EditorBufferStore extends TypedEmitter<EditorBufferStoreEvents> {
     this.bufferStores = null
     this.serviceName = 'marktext'
     this.encryptKeys = []
+    this.discardedIds = new Set()
 
     this.init()
   }
@@ -53,6 +54,7 @@ class EditorBufferStore extends TypedEmitter<EditorBufferStoreEvents> {
     if (!fs.existsSync(this.editorBufferStorePath)) {
       fs.mkdirSync(this.editorBufferStorePath, { recursive: true })
     }
+    this.migrateLegacyBufferStores()
     this._listenForIpcMain()
   }
 
@@ -88,38 +90,66 @@ class EditorBufferStore extends TypedEmitter<EditorBufferStoreEvents> {
     }
   }
 
-  handleClose(restoreBufferId: string | undefined, editorWindows: EditorWindow[]): void {
-    // If > 1 window is present, and the window being closed has all files
-    // saved, we can delete its saved buffer.
-
+  /**
+   * Discard the buffer store of a window that the user closed on purpose.
+   *
+   * By the time a window is closed normally every unsaved document has been
+   * resolved by the user (saved or explicitly discarded), so there is nothing
+   * left to recover. Keeping the file around made those documents reappear as
+   * "ghost" tabs on the next start. Buffer stores therefore only survive an
+   * abnormal exit (crash, killed process), which is what they are meant for.
+   */
+  discard(restoreBufferId: string | undefined): void {
     if (!restoreBufferId) {
-      console.warn('No restoreBufferId found for window, skipping buffer cleanup')
       return
     }
 
-    if (!this.bufferStores) {
-      this.bufferStores = this.findEditorBufferStores(this.editorBufferStorePath)
-    }
+    // A debounced renderer update may still arrive after the window is gone;
+    // never let it recreate the file.
+    this.discardedIds.add(restoreBufferId)
 
-    if (!(restoreBufferId in this.bufferStores)) {
-      console.warn('No buffer store found for restoreBufferId, skipping buffer cleanup')
-      return
-    }
+    const filePath =
+      this.bufferStores?.[restoreBufferId]?.filePath ??
+      path.join(this.editorBufferStorePath, `${restoreBufferId}_editor_buffer_store.json`)
 
-    if (editorWindows.length > 1) {
-      if (!fs.existsSync(this.bufferStores[restoreBufferId].filePath)) {
-        return
+    try {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath)
       }
-      try {
-        const buffer = this.readBufferStoreFile(this.bufferStores[restoreBufferId].filePath)
-        const allSaved = buffer.tabs.every((file) => file.isSaved)
-        if (buffer.tabs.length === 0 || allSaved) {
-          fs.unlinkSync(this.bufferStores[restoreBufferId].filePath)
-          delete this.bufferStores[restoreBufferId]
+    } catch (e) {
+      console.error('Failed to delete buffer store file on window close', e)
+    }
+
+    if (this.bufferStores) {
+      delete this.bufferStores[restoreBufferId]
+    }
+  }
+
+  /**
+   * One-time cleanup of buffer stores written by versions that never deleted
+   * them on close. They are moved aside (not deleted) so no content is lost.
+   */
+  migrateLegacyBufferStores(): void {
+    const markerPath = path.join(this.editorBufferStorePath, BUFFER_STORE_MARKER)
+    if (fs.existsSync(markerPath)) {
+      return
+    }
+
+    try {
+      const legacy = this.findEditorBufferStores(this.editorBufferStorePath)
+      const ids = Object.keys(legacy)
+      if (ids.length) {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+        const backupDir = path.join(this.editorBufferStorePath, 'legacy-backup', stamp)
+        fs.mkdirSync(backupDir, { recursive: true })
+        for (const id of ids) {
+          const { filePath } = legacy[id]
+          fs.renameSync(filePath, path.join(backupDir, path.basename(filePath)))
         }
-      } catch (e) {
-        console.error('Failed to read or parse buffer store file during cleanup', e)
       }
+      fs.writeFileSync(markerPath, String(BUFFER_STORE_LAYOUT_VERSION), 'utf8')
+    } catch (e) {
+      console.error('Failed to migrate legacy buffer stores', e)
     }
   }
 
@@ -190,6 +220,10 @@ class EditorBufferStore extends TypedEmitter<EditorBufferStoreEvents> {
 
     if (!restoreBufferId) {
       console.warn('No restoreBufferId found for window, skipping buffer state update')
+      return false
+    }
+
+    if (this.discardedIds.has(restoreBufferId)) {
       return false
     }
 
