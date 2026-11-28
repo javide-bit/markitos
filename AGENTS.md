@@ -8,13 +8,13 @@ MarkText is a WYSIWYG markdown editor built on Electron + Vue 3. It supports Com
 
 - **Version**: see `package.json`
 - **License**: MIT
-- **Repository**: <https://github.com/marktext/marktext>
+- **Repository**: <https://github.com/javide-bit/markitos> (fork of <https://github.com/marktext/marktext>)
 
 ## Tech Stack
 
 | Layer              | Technology                                                                           |
 | ------------------ | ------------------------------------------------------------------------------------ |
-| Language           | TypeScript 5.9 (strict mode) — `packages/muyajs/` is legacy JS, no longer referenced |
+| Language           | TypeScript 5.9 (strict mode)                                                         |
 | Desktop shell      | Electron 42                                                                          |
 | Build system       | electron-vite 5                                                                      |
 | Packaging          | electron-builder 26                                                                  |
@@ -30,7 +30,7 @@ MarkText is a WYSIWYG markdown editor built on Electron + Vue 3. It supports Com
 
 ## Directory Structure
 
-This is a pnpm workspace. Three packages live under `packages/`, and the
+This is a pnpm workspace. Two packages live under `packages/`, and the
 root holds only shared tooling and CI-facing scripts.
 
 ```
@@ -40,14 +40,13 @@ root holds only shared tooling and CI-facing scripts.
                             marktext ...`. CI invocations are unchanged.
   pnpm-workspace.yaml       `packages: ['packages/*']` plus allowBuilds.
   pnpm-lock.yaml            Single lockfile, shared across all packages.
-  eslint.config.js          Root ESLint v9 flat config (covers desktop +
-                            muyajs; website has its own ESLint v8 config
-                            and is ignored here).
+  eslint.config.js          Root ESLint v9 flat config (covers desktop;
+                            packages/muya has its own config).
   scripts/                  Workspace-level scripts. postinstall.ts,
                             minify-locales.ts, generateThirdPartyLicense.ts,
                             validateLicenses.ts, thirdPartyChecker.ts all
                             target packages/desktop internally.
-  docs/                     Long-form developer docs.
+  docs/                     README assets and developer docs (docs/dev/).
   dist/                     Packaged installers from electron-builder
                             (git-ignored; electron-builder writes here via
                             `directories.output: ../../dist` so CI artifact
@@ -93,23 +92,6 @@ root holds only shared tooling and CI-facing scripts.
         shared/             Cross-process types (`shared/types/`) and the
                             IPC contract (`shared/types/ipc.ts`).
         types/              Ambient .d.ts declarations.
-    muyajs/                 Legacy markdown editor engine
-                            (name: "@marktext/muyajs"). Primarily JS + DOM,
-                            avoids Electron APIs. Exception:
-                            packages/muyajs/lib/parser/render/plantuml.js
-                            imports Node's `zlib`. Nothing imports it any
-                            more — the desktop renderer consumes
-                            @muyajs/core (packages/muya), and the `muya/*`
-                            alias, the `src/types/muya.d.ts` bridge and the
-                            workspace dep are gone (#4257). The package
-                            itself is deleted post-0.20.0.
-      lib/
-        contentState/       Block structure and document transformations.
-        parser/             Markdown parser.
-        renderers/          WYSIWYG renderer.
-        ui/                 Inline toolbar, emoji picker, etc.
-        utils/              Internal utilities.
-      themes/               Editor themes (Prism + fonts).
     muya/                   TypeScript rewrite of muya
                             (name: "@muyajs/core"; upstream:
                             https://github.com/marktext/muya). Built on
@@ -128,11 +110,6 @@ root holds only shared tooling and CI-facing scripts.
                             wired in playwright.config.ts but deferred
                             until BACKLOG Phase 3 lands engine-independent
                             specs.
-    website/                marktext-website (Vite + React 18). Standalone
-                            toolchain; depends on @muyajs/core from npm,
-                            not on the local muyajs package. Not part of
-                            desktop CI today.
-      src/ / public/ / build/ / vite.config.ts / tsconfig.json
 ```
 
 The root has no `src/`, `test/`, `static/`, or `build/` of its own anymore — they all live in `packages/desktop/`.
@@ -170,9 +147,6 @@ pnpm run minify-locales
 pnpm run perf:inspect       # attach when ready
 pnpm run perf:inspect-brk   # break on first line
 
-# Website (not yet wired into CI)
-pnpm --filter marktext-website dev      # Vite dev server
-pnpm --filter marktext-website build    # static build → packages/website/build/
 ```
 
 If you need to invoke a script directly inside a package, use
@@ -215,7 +189,7 @@ Enforced by ESLint + Prettier. Run `pnpm run lint` and `pnpm run typecheck` befo
 - 2-space indentation
 - No semicolons
 - Single quotes
-- TypeScript with `strict: true`; see `packages/website/content/docs/dev/TYPESCRIPT.md`
+- TypeScript with `strict: true`; see `docs/dev/TYPESCRIPT.md`
 - Cross-process types live in `packages/desktop/src/shared/types/`; ambient declarations in `packages/desktop/src/types/`
 - IPC channels are typed via the contract in `packages/desktop/src/shared/types/ipc.ts`
 - The renderer is fully sandboxed — every IPC and Node access goes through `window.electron.*` / `window.fileUtils.*` etc. (typed in `packages/desktop/src/types/global.d.ts`)
@@ -251,20 +225,18 @@ renderer  (packages/desktop/src/renderer/)
 Muya  (packages/muya/)              ← workspace package @muyajs/core
   ├── Self-contained editor backend, TypeScript
   ├── No Electron APIs
-  ├── Handles markdown parsing, block data structure, document export, rendering
-  └── packages/muyajs/ (the legacy JS engine) is unreferenced and is
-      deleted post-0.20.0.
+  └── Handles markdown parsing, block data structure, document export, rendering
 ```
 
 ## IPC Conventions
 
 Most IPC channels between main and renderer use the `mt::` prefix (e.g. `mt::open-new-tab`, `mt::file-saved`). Some internal channels do not follow this convention (e.g. `language-changed`).
 
-See `packages/website/content/docs/dev/IPC.md` for conventions and examples.
+See `docs/dev/IPC.md` for conventions and examples.
 
 ## Further Reading
 
-`packages/website/content/docs/dev/` contains the deeper developer documentation referenced by this guide. Same files are published as the developer docs section on <https://marktext.me/docs/dev/overview>:
+`docs/dev/` contains the deeper developer documentation referenced by this guide (inherited from upstream MarkText):
 
 - `ARCHITECTURE.md` — process/module layering beyond the summary above
 - `BUILD.md` — full platform build prerequisites (including the Arch Linux deps added recently)
